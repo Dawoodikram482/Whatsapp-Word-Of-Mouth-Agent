@@ -1,5 +1,5 @@
 {
-  "name": "klickie-wom-bot",
+  "name": "wom-bot",
   "version": "0.1.0",
   "description": "WhatsApp word-of-mouth bot: ingest community chat exports, extract brand recommendations with an LLM, rank them, and answer questions on WhatsApp.",
   "main": "dist/server.js",

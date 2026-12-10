@@ -10,7 +10,7 @@ set -euo pipefail
 
 : "${PROJECT_ID:?Set PROJECT_ID}"
 REGION="${REGION:-europe-west4}"          # Netherlands (Eemshaven)
-SERVICE="${SERVICE:-klickie-wom-bot}"
+SERVICE="${SERVICE:-wom-bot}"
 SA_NAME="${SERVICE}-sa"
 SA="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 
