@@ -11,7 +11,7 @@ import { z } from "zod";
  * `task` and `input` carry the same information as the prompt in structured
  * form. Real providers ignore them; the offline mock and the tests use them.
  */
-export type LlmTask = "extract" | "intent" | "answer";
+export type LlmTask = "extract" | "intent";
 
 export interface JsonRequest<T> {
   task: LlmTask;

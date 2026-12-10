@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { MemoryStore } from "../src/store/memory.js";
 import { extractIncomingMessages } from "../src/whatsapp/payload.js";
@@ -39,11 +39,16 @@ class CapturingSender implements MessageSender {
   }
 }
 
-function setup() {
+function setup(limits: Partial<typeof TEST_CONFIG> = {}) {
   const sender = new CapturingSender();
   const llm = new FakeLlm({ intent: { isRecommendationQuestion: false, category: null, city: null } });
-  const app = createApp({ config: TEST_CONFIG, llm, store: new MemoryStore(), sender });
-  return { app, sender };
+  const store = new MemoryStore();
+  const app = createApp({ config: { ...TEST_CONFIG, ...limits }, llm, store, sender });
+  const deliver = (id: string, from?: string) => {
+    const body = JSON.stringify(payload(id, "hello")).replace("31612345678", from ?? "31612345678");
+    return request(app).post("/webhook").set("Content-Type", "application/json").set("X-Hub-Signature-256", sign(body)).send(body);
+  };
+  return { app, sender, llm, store, deliver };
 }
 
 describe("verifyHandshake", () => {
@@ -135,5 +140,36 @@ describe("POST /webhook", () => {
     const body = JSON.stringify(payload("wamid.img", null, "image"));
     await request(app).post("/webhook").set("Content-Type", "application/json").set("X-Hub-Signature-256", sign(body)).send(body);
     expect(sender.sent[0]?.body).toMatch(/only read text/);
+  });
+
+  it("stops calling the model once a sender passes the daily limit, and says so once", async () => {
+    const { sender, llm, deliver } = setup({ MAX_QUESTIONS_PER_SENDER_PER_DAY: 2 });
+    for (let i = 0; i < 5; i++) await deliver(`wamid.${i}`);
+    expect(llm.calls).toHaveLength(2);
+    expect(sender.sent).toHaveLength(3);
+    expect(sender.sent[2]?.body).toMatch(/today's question limit/);
+    await deliver("wamid.other", "31687654321"); // other people are unaffected
+    expect(llm.calls).toHaveLength(3);
+  });
+
+  it("stops calling the model once the daily total is reached", async () => {
+    const { sender, llm, deliver } = setup({ MAX_QUESTIONS_PER_DAY: 1 });
+    await deliver("wamid.1", "31611111111");
+    await deliver("wamid.2", "31622222222");
+    expect(llm.calls).toHaveLength(1);
+    expect(sender.sent[1]?.body).toMatch(/try again tomorrow/);
+  });
+
+  it("never stores or logs the raw message ID or phone number", async () => {
+    const { store, sender, deliver } = setup();
+    const claim = vi.spyOn(store, "claimWebhookMessage");
+    const usage = vi.spyOn(store, "incrementUsage");
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    sender.sendText = () => Promise.reject(new Error("send failed"));
+    await deliver("wamid.secret");
+    const logged = JSON.stringify(stderr.mock.calls);
+    stderr.mockRestore();
+    expect(logged).toContain("send failed");
+    expect(logged + JSON.stringify([claim.mock.calls, usage.mock.calls])).not.toMatch(/wamid|31612345678/);
   });
 });

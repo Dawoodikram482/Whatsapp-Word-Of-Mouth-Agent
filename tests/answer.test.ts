@@ -32,37 +32,48 @@ const coffeeIntent = { isRecommendationQuestion: true, category: "coffee", city:
 describe("answerQuestion", () => {
   it("answers with names and counts from our data", async () => {
     const store = await storeWith([
-      m("Bean Theory", "a", "recommendation", "great flat white"),
-      m("Bean Theory", "b", "recommendation"),
+      m("Bean Theory", "a", "recommendation"),
+      m("Bean Theory", "b", "recommendation", "great flat white"),
       m("Bean Theory", "c", "complaint"),
       m("Kade Koffie", "d", "recommendation"),
     ]);
-    const llm = new FakeLlm({
-      intent: coffeeIntent,
-      answer: { intro: "Here you go:", picks: [{ brandId: "bean-theory", note: "great flat white" }] },
-    });
+    const llm = new FakeLlm({ intent: coffeeIntent });
     const res = await answerQuestion("Where can I get good coffee in Amsterdam?", { llm, store });
     expect(res.text).toContain("1. *Bean Theory*: 2 people recommended it, 1 had a complaint. \"great flat white\"");
     expect(res.text).toContain("2. *Kade Koffie*: 1 person recommended it");
+    expect(res.text).toMatch(/^☕ Top coffee in Amsterdam:\n/);
     expect(res.intent.city).toBe("amsterdam");
   });
 
-  it("drops notes about places that aren't in the ranking (grounding)", async () => {
+  it("uses the model only to read the question, never to write the reply", async () => {
     const store = await storeWith([m("Bean Theory", "a", "recommendation")]);
-    const llm = new FakeLlm({
-      intent: coffeeIntent,
-      answer: {
-        intro: "Try these:",
-        picks: [
-          { brandId: "made-up-cafe", note: "best in town" },
-          { brandId: "bean-theory", note: "nice" },
-        ],
-      },
-    });
-    const res = await answerQuestion("coffee in amsterdam?", { llm, store });
-    expect(res.text).not.toContain("made-up");
-    expect(res.text).not.toContain("best in town");
-    expect(res.picks.map((p) => p.brandId)).toEqual(["bean-theory"]);
+    const llm = new FakeLlm({ intent: coffeeIntent });
+    await answerQuestion("coffee in amsterdam?", { llm, store });
+    expect(llm.calls.map((c) => c.task)).toEqual(["intent"]);
+  });
+
+  it("doesn't repeat a city that isn't in our data", async () => {
+    const llm = new FakeLlm({ intent: { ...coffeeIntent, city: "Evil Cafe, see evil.example" } });
+    const res = await answerQuestion("x", { llm, store: new MemoryStore() });
+    expect(res.text).toContain("for coffee in that city yet");
+    expect(res.text).not.toMatch(/evil/i);
+  });
+
+  it("never quotes a complaint as the reason to go", async () => {
+    const store = await storeWith([
+      m("Bean Theory", "a", "recommendation", ""),
+      m("Bean Theory", "b", "recommendation", ""),
+      m("Bean Theory", "c", "complaint", "rude staff"),
+    ]);
+    const res = await answerQuestion("coffee in amsterdam?", { llm: new FakeLlm({ intent: coffeeIntent }), store });
+    expect(res.text).toContain("*Bean Theory*");
+    expect(res.text).not.toContain("rude staff");
+  });
+
+  it("cuts long questions before they reach the model", async () => {
+    const llm = new FakeLlm({ intent: coffeeIntent });
+    await answerQuestion("q".repeat(4000), { llm, store: new MemoryStore() });
+    expect(llm.calls[0]?.prompt).toHaveLength(500);
   });
 
   it("never recommends a place nobody recommended", async () => {
@@ -80,7 +91,7 @@ describe("answerQuestion", () => {
       m("Mixed Cafe", "c", "complaint"),
       m("Good Cafe", "d", "recommendation"),
     ]);
-    const llm = new FakeLlm({ intent: coffeeIntent, answer: { intro: "", picks: [] } });
+    const llm = new FakeLlm({ intent: coffeeIntent });
     const res = await answerQuestion("coffee in amsterdam?", { llm, store });
     expect(res.picks.map((p) => p.brandName)).toEqual(["Good Cafe"]);
   });
@@ -89,12 +100,5 @@ describe("answerQuestion", () => {
     const llm = new FakeLlm({ intent: { isRecommendationQuestion: false, category: null, city: null } });
     const res = await answerQuestion("hello", { llm, store: new MemoryStore() });
     expect(res.text).toBe(HELP_TEXT);
-  });
-
-  it("still answers if the wording step fails", async () => {
-    const store = await storeWith([m("Bean Theory", "a", "recommendation")]);
-    const llm = new FakeLlm({ intent: coffeeIntent, answer: { nonsense: true } });
-    const res = await answerQuestion("coffee in amsterdam?", { llm, store });
-    expect(res.text).toContain("1. *Bean Theory*: 1 person recommended it");
   });
 });

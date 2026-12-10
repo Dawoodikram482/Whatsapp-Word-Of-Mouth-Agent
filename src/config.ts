@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+/** A secret we generate ourselves. Refuses the public placeholder from .env.example. */
+const ownSecret = (name: string) =>
+  z
+    .string()
+    .min(16, `${name} must be at least 16 characters`)
+    .refine((v) => !/change-me/i.test(v), `${name} is still the public placeholder. Generate one: openssl rand -hex 24`);
+
 /**
  * All configuration comes from environment variables, validated once at start-up.
  * On Cloud Run the secret values (tokens, keys) are injected from Secret Manager
@@ -19,9 +26,13 @@ const schema = z.object({
   FIRESTORE_DATABASE_ID: z.string().default("(default)"),
 
   /** Shared secret for POST /ingest and POST /ask (sent as the x-api-key header). */
-  API_KEY: z.string().min(16, "API_KEY must be at least 16 characters"),
+  API_KEY: ownSecret("API_KEY"),
   /** Salt for hashing author names. Changing it breaks unique-person counts across ingests. */
-  AUTHOR_HASH_SALT: z.string().min(16, "AUTHOR_HASH_SALT must be at least 16 characters"),
+  AUTHOR_HASH_SALT: ownSecret("AUTHOR_HASH_SALT"),
+
+  /** Daily caps (UTC) on questions, so nobody can run up the LLM bill. The total covers WhatsApp and /ask. */
+  MAX_QUESTIONS_PER_SENDER_PER_DAY: z.coerce.number().int().min(1).default(20),
+  MAX_QUESTIONS_PER_DAY: z.coerce.number().int().min(1).default(300),
 
   /** WhatsApp Cloud API. Optional so the app runs without WhatsApp; /webhook is disabled then. */
   WHATSAPP_VERIFY_TOKEN: z.string().optional(),

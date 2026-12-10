@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 
 /**
  * Turn a brand name into a stable ID so spelling variants group together.
@@ -32,6 +32,14 @@ export function normalizeCity(city: string | null | undefined): string | null {
 /** Salted SHA-256 of an author's name. Lets us count unique people without storing who they are. */
 export function hashAuthor(author: string, salt: string): string {
   return createHash("sha256").update(`${salt}:${author.trim().toLowerCase()}`).digest("hex").slice(0, 16);
+}
+
+/**
+ * Keyed hash for identifiers that contain a phone number. WhatsApp message IDs
+ * ("wamid...") carry the sender's number in base64, so they are never logged or stored raw.
+ */
+export function hashIdentifier(value: string, salt: string): string {
+  return createHmac("sha256", salt).update(value).digest("hex").slice(0, 32);
 }
 
 /** Deterministic message ID: the same line in a re-uploaded export gets the same ID. */

@@ -6,6 +6,7 @@ export class MemoryStore implements Store {
   readonly messages = new Map<string, StoredMessage>();
   readonly mentions = new Map<string, Mention>();
   private readonly claimed = new Set<string>();
+  private readonly usage = new Map<string, number>();
 
   async saveMessages(messages: StoredMessage[]): Promise<void> {
     for (const m of messages) this.messages.set(m.id, m);
@@ -25,5 +26,11 @@ export class MemoryStore implements Store {
     if (this.claimed.has(id)) return false;
     this.claimed.add(id);
     return true;
+  }
+
+  async incrementUsage(key: string): Promise<number> {
+    const count = (this.usage.get(key) ?? 0) + 1;
+    this.usage.set(key, count);
+    return count;
   }
 }

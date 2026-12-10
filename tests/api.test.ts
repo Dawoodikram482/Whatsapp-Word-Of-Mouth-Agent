@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { MockLlmClient } from "../src/llm/mock.js";
 import { brandIdFromName, hashAuthor } from "../src/normalize.js";
@@ -102,6 +102,29 @@ describe("API", () => {
     expect(res.status).toBe(200);
     expect(res.body.picks.length).toBeGreaterThan(0);
     expect(res.body.text).toMatch(/1\. \*.+\*: \d+ (person|people) recommended it/);
+  });
+
+  it("limits /ask to the daily total", async () => {
+    const config = { ...TEST_CONFIG, whatsappEnabled: false, MAX_QUESTIONS_PER_DAY: 1 };
+    const app = createApp({ config, llm: new MockLlmClient(), store: new MemoryStore() });
+    const ask = () => request(app).post("/ask").set("x-api-key", KEY).send({ question: "coffee?" });
+    expect((await ask()).status).toBe(200);
+    expect((await ask()).status).toBe(429);
+  });
+
+  it("reads the store once for repeated /rankings calls, and again after an ingest", async () => {
+    const { app, store } = setup();
+    const list = vi.spyOn(store, "listMentions");
+    for (const city of ["amsterdam", "x1", "x2"]) await request(app).get("/rankings").query({ city });
+    expect(list).toHaveBeenCalledTimes(1);
+    await request(app)
+      .post("/ingest?communityId=amsterdam-oost-neighbours&city=Amsterdam")
+      .set("x-api-key", KEY)
+      .set("Content-Type", "text/plain")
+      .send(exportText("amsterdam-oost-neighbours"));
+    const res = await request(app).get("/rankings");
+    expect(res.body.count).toBeGreaterThan(0);
+    expect(list).toHaveBeenCalledTimes(2);
   });
 
   it("serves a health check", async () => {

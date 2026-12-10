@@ -75,13 +75,6 @@ export class MockLlmClient implements LlmClient {
         return this.extract(req.input as { batch: ExtractInput[]; context: ExtractInput[] });
       case "intent":
         return this.intent((req.input as { question: string }).question);
-      case "answer": {
-        const { facts } = req.input as { facts: { brandId: string; reasons: string[] }[] };
-        return {
-          intro: "Here's what the community recommends:",
-          picks: facts.map((f) => ({ brandId: f.brandId, note: f.reasons[0] ?? "" })),
-        };
-      }
     }
   }
 
