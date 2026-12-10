@@ -1,4 +1,4 @@
-name: CI
+name: CI/CD
 
 on:
   push:
@@ -17,5 +17,50 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      # Proves the container builds; deploying is a separate, manual step.
-      - run: docker build -t wom-bot .
+
+  # Deploys only after tests pass, only for pushes to main (never for pull requests).
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Required for keyless login to Google Cloud (Workload Identity Federation).
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      REGION: europe-west4
+      SERVICE: wom-bot
+      IMAGE: europe-west4-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/cloud-run-source-deploy/wom-bot:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # GitHub proves its identity to Google with a short-lived token.
+      # No service account key file is stored anywhere.
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push image
+        run: |
+          gcloud auth configure-docker europe-west4-docker.pkg.dev --quiet
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      # Only the image changes. Env vars, secrets, service account and limits
+      # stay exactly as the last manual deploy set them.
+      - name: Deploy to Cloud Run
+        run: |
+          gcloud run deploy "$SERVICE" \
+            --image "$IMAGE" \
+            --region "$REGION" \
+            --project "${{ vars.GCP_PROJECT_ID }}" \
+            --quiet
+
+      - name: Smoke test
+        run: |
+          URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --project "${{ vars.GCP_PROJECT_ID }}" --format='value(status.url)')
+          curl -fsS "$URL/rankings?limit=1" > /dev/null
+          echo "Live: $URL"
