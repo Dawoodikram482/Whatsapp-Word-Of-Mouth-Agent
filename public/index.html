@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Word-of-mouth rankings</title>
+<style>
+  :root { --ink:#1b1f1d; --muted:#5f6b66; --line:#e3e8e5; --bg:#fbfcfb; --accent:#128c4a; --bad:#b4442c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 20px 60px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  p.lead { color: var(--muted); margin: 0 0 24px; }
+  form { display:flex; gap:10px; flex-wrap:wrap; margin-bottom: 20px; }
+  select, input, button { font: inherit; padding: 8px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  button { background: var(--accent); color:#fff; border-color: var(--accent); cursor:pointer; }
+  table { width:100%; border-collapse: collapse; background:#fff; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); vertical-align: top; }
+  th { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); background:#f4f7f5; }
+  td.num { font-variant-numeric: tabular-nums; text-align:right; }
+  .pos { color: var(--accent); } .neg { color: var(--bad); }
+  .reason { color: var(--muted); font-size: 13px; }
+  .bar { height:6px; background:var(--accent); border-radius:3px; margin-top:4px; }
+  .empty { padding: 24px; color: var(--muted); }
+  footer { margin-top: 24px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Word-of-mouth rankings</h1>
+  <p class="lead">What community members recommend, counted per person. Built from synthetic test communities.</p>
+  <form id="f">
+    <select name="category">
+      <option value="">All categories</option>
+      <option>coffee</option><option>restaurant</option><option>bakery</option><option>bar</option>
+      <option>groceries</option><option>fitness</option><option>shop</option><option>service</option><option>other</option>
+    </select>
+    <input name="city" placeholder="City (e.g. amsterdam)">
+    <button>Show ranking</button>
+  </form>
+  <div id="out"></div>
+  <footer>Score = smoothed share of positive opinions × ln(1 + people recommending). JSON: <code>/rankings?category=coffee&amp;city=amsterdam</code></footer>
+</main>
+<script>
+const out = document.getElementById("out");
+const form = document.getElementById("f");
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+
+async function load() {
+  const params = new URLSearchParams();
+  for (const [k, v] of new FormData(form)) if (v) params.set(k, v);
+  out.innerHTML = '<div class="empty">Loading…</div>';
+  try {
+    const res = await fetch("/rankings?" + params);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    if (!data.rankings.length) { out.innerHTML = '<div class="empty">No mentions yet for this filter.</div>'; return; }
+    const max = Math.max(...data.rankings.map((r) => r.score), 0.001);
+    out.innerHTML = `<table><thead><tr><th>#</th><th>Brand</th><th>Category · City</th>
+      <th class="num">Score</th><th class="num">People +</th><th class="num">People −</th><th class="num">Mentions</th></tr></thead><tbody>
+      ${data.rankings.map((r, i) => `<tr>
+        <td>${i + 1}</td>
+        <td><strong>${esc(r.brandName)}</strong><div class="reason">${esc(r.topReasons[0])}</div></td>
+        <td>${esc(r.category)} · ${esc(r.city ?? "—")}</td>
+        <td class="num">${r.score.toFixed(2)}<div class="bar" style="width:${(r.score / max) * 100}%"></div></td>
+        <td class="num pos">${r.positiveCount}</td>
+        <td class="num neg">${r.negativeCount}</td>
+        <td class="num">${r.mentionCount}</td></tr>`).join("")}
+      </tbody></table>`;
+  } catch (e) {
+    out.innerHTML = `<div class="empty">Couldn't load rankings: ${esc(e.message)}</div>`;
+  }
+}
+form.addEventListener("submit", (e) => { e.preventDefault(); load(); });
+load();
+</script>
+</body>
+</html>
