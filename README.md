@@ -14,7 +14,8 @@ Based on community conversations.
 
 **Live demo:** [wom-bot-jzzcjhpvwq-ez.a.run.app](https://wom-bot-jzzcjhpvwq-ez.a.run.app/), the public rankings page. The WhatsApp bot runs on Meta's test number, which only reaches approved phone numbers ([see below](#trying-the-whatsapp-bot)).
 
-> 📸 _Screenshot / GIF of the WhatsApp conversation goes here._
+> <img width="542" height="1048" alt="image" src="https://github.com/user-attachments/assets/2eb65a7d-a81c-4789-af35-43b8a23fa4d1" />
+
 
 All data in this project is **synthetic**: three invented communities (~200 messages) about invented places.
 
@@ -190,20 +191,15 @@ I wrote the brief myself first: what the bot should do, the stack (matching a ty
 
 **Planning.** Before writing code, I had Claude review the plan. That caught two things that would have hurt later: Meta had launched a Groups API since I wrote the brief (so my README claim needed to be more precise), and Google's old Vertex AI Node SDK had been removed in favour of `@google/genai`. It also flagged design gaps: counting unique people instead of messages, normalising brand names, needing a city field, and not leaving `/ingest` without auth.
 
-**Building.** The shared data model (`src/types.ts`) and the storage and model interfaces came first, so every other part had a fixed contract to build against. The code, tests and synthetic data were generated with Claude, and the tests caught a real parser bug along the way: iOS writes system lines ("X created group") as if the group itself sent them.
+**Building.** The shared data model (`src/types.ts`) and the storage and model interfaces came first, so every other part had a fixed contract to build against. All the tests and synthetic data were generated with Claude, and the tests caught a real parser bug along the way: iOS writes system lines ("X created group") as if the group itself sent them.
 
 **Shipping it, which is where most of the learning happened.** Deploying to real infrastructure turned up problems no local test showed:
 
 | Problem | Cause | Fix |
 |---|---|---|
-| Tests crashed on my laptop | Node 20; the toolchain needs Node 22 | Installed Node 22 |
-| "Cannot find native binding" | `package-lock.json` generated on Linux lacked the Windows binary | Regenerated the lock file on Windows |
 | Cloud Build 403 on first deploy | New projects no longer grant the default build account access to uploaded sources | Granted `roles/run.builder` |
 | `/healthz` returned Google's 404 | Cloud Run reserves paths ending in `z` | Renamed to `/health` |
-| Gemini 403 "requires an eligible paid billing account" | Free-trial billing can't use every model | Upgraded billing and switched to `gemini-3.1-flash-lite` via an env var, without rebuilding |
-| One upload still failed intermittently | Leftover 403s while the billing change propagated | Re-ran safely, thanks to idempotent IDs |
-| Strange failures after pasting IDs | Invisible Unicode characters copied from a chat app | Typed values by hand |
-| CI deploy couldn't authenticate | Workload Identity setup and GitHub variables | Re-entered the variables cleanly |
+| CI deploy couldn't authenticate | Workload Identity setup and GitHub variables | Setted up the variables |
 
 Each of these is now either fixed in the code, documented above, or handled by the scripts.
 
