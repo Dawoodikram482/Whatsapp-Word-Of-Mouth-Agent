@@ -7,10 +7,11 @@ import type { Config } from "./config.js";
 import { ingestExport } from "./ingest.js";
 import type { LlmClient } from "./llm/client.js";
 import { log, maskPhone } from "./log.js";
-import { answerQuestion } from "./qa/answer.js";
+import { hashIdentifier } from "./normalize.js";
+import { answerQuestion, MAX_QUESTION_LENGTH } from "./qa/answer.js";
 import { rankMentions } from "./ranking/rank.js";
 import type { Store } from "./store/store.js";
-import { CATEGORIES } from "./types.js";
+import { CATEGORIES, type Mention } from "./types.js";
 import { extractIncomingMessages } from "./whatsapp/payload.js";
 import type { MessageSender } from "./whatsapp/sender.js";
 import { safeEqual, verifyHandshake, verifySignature } from "./whatsapp/verify.js";
@@ -18,7 +19,13 @@ import { safeEqual, verifyHandshake, verifySignature } from "./whatsapp/verify.j
 export interface AppDeps {
   config: Pick<
     Config,
-    "API_KEY" | "AUTHOR_HASH_SALT" | "WHATSAPP_VERIFY_TOKEN" | "WHATSAPP_APP_SECRET" | "whatsappEnabled"
+    | "API_KEY"
+    | "AUTHOR_HASH_SALT"
+    | "WHATSAPP_VERIFY_TOKEN"
+    | "WHATSAPP_APP_SECRET"
+    | "whatsappEnabled"
+    | "MAX_QUESTIONS_PER_SENDER_PER_DAY"
+    | "MAX_QUESTIONS_PER_DAY"
   >;
   llm: LlmClient;
   store: Store;
@@ -48,11 +55,35 @@ const ingestFields = z.object({
   city: z.string().trim().min(1).optional(),
 });
 
-const askBody = z.object({ question: z.string().trim().min(1).max(500) });
+const askBody = z.object({ question: z.string().trim().min(1).max(MAX_QUESTION_LENGTH) });
+
+/** How long /rankings may reuse the mentions it read. */
+const RANKINGS_CACHE_MS = 5 * 60 * 1000;
+
+const BUSY_TEXT = "I've answered as many questions as I can today. Please try again tomorrow!";
+const SENDER_LIMIT_TEXT = "You've reached today's question limit. Please try again tomorrow!";
 
 export function createApp(deps: AppDeps) {
   const app = express();
   app.disable("x-powered-by");
+
+  // /rankings is public, so it must not read the database on every request.
+  // All mentions are cached as one entry: caching per filter would let a caller
+  // force a read each time by inventing new cities.
+  let cached: { at: number; mentions: Promise<Mention[]> } | undefined;
+  const cachedMentions = (): Promise<Mention[]> => {
+    if (cached && Date.now() - cached.at < RANKINGS_CACHE_MS) return cached.mentions;
+    const entry = { at: Date.now(), mentions: deps.store.listMentions() };
+    cached = entry;
+    entry.mentions.catch(() => {
+      if (cached === entry) cached = undefined; // don't keep serving a failed read
+    });
+    return entry.mentions;
+  };
+
+  // Counters live in the store, so the limits hold across instances and restarts.
+  const countToday = (scope: string) => deps.store.incrementUsage(`${new Date().toISOString().slice(0, 10)}:${scope}`);
+  const withinDailyTotal = async () => (await countToday("questions")) <= deps.config.MAX_QUESTIONS_PER_DAY;
 
   const requireApiKey = (req: Request, res: Response, next: NextFunction) => {
     const key = req.header("x-api-key");
@@ -78,8 +109,7 @@ export function createApp(deps: AppDeps) {
         return;
       }
       const { category, city, limit } = parsed.data;
-      const mentions = await deps.store.listMentions({ category, city });
-      const rankings = rankMentions(mentions, { limit });
+      const rankings = rankMentions(await cachedMentions(), { category, city, limit });
       res.json({ category: category ?? null, city: city ?? null, count: rankings.length, rankings });
     } catch (err) {
       next(err);
@@ -108,6 +138,7 @@ export function createApp(deps: AppDeps) {
           { communityId: fields.data.communityId, defaultCity: fields.data.city, salt: deps.config.AUTHOR_HASH_SALT },
           deps,
         );
+        cached = undefined; // show the new data straight away
         log.info("ingest complete", { ...summary });
         res.status(201).json(summary);
       } catch (err) {
@@ -122,6 +153,10 @@ export function createApp(deps: AppDeps) {
       const body = askBody.safeParse(req.body);
       if (!body.success) {
         res.status(400).json({ error: "Body must be {\"question\": \"...\"}" });
+        return;
+      }
+      if (!(await withinDailyTotal())) {
+        res.status(429).json({ error: "Daily question limit reached" });
         return;
       }
       res.json(await answerQuestion(body.data.question, deps));
@@ -163,18 +198,29 @@ export function createApp(deps: AppDeps) {
       // response is sent, so background work would stall. If Meta times out and
       // retries, claimWebhookMessage() stops a second answer.
       for (const msg of extractIncomingMessages(req.body)) {
+        const eventId = hashIdentifier(msg.id, deps.config.AUTHOR_HASH_SALT);
         try {
-          if (!(await deps.store.claimWebhookMessage(msg.id))) {
-            log.info("duplicate webhook delivery ignored", { waMessageId: msg.id });
+          if (!(await deps.store.claimWebhookMessage(eventId))) {
+            log.info("duplicate webhook delivery ignored", { eventId });
+            continue;
+          }
+          const fromSender = await countToday(hashIdentifier(msg.from, deps.config.AUTHOR_HASH_SALT));
+          const senderLimit = deps.config.MAX_QUESTIONS_PER_SENDER_PER_DAY;
+          if (fromSender > senderLimit) {
+            log.warn("sender over daily limit", { from: maskPhone(msg.from) });
+            // Say so once, then stay silent.
+            if (fromSender === senderLimit + 1) await deps.sender.sendText(msg.from, SENDER_LIMIT_TEXT, msg.id);
             continue;
           }
           const reply = msg.text
-            ? (await answerQuestion(msg.text, deps)).text
+            ? (await withinDailyTotal())
+              ? (await answerQuestion(msg.text, deps)).text
+              : BUSY_TEXT
             : "I can only read text messages for now. Try: \"Where can I get good coffee in Amsterdam?\"";
           await deps.sender.sendText(msg.from, reply, msg.id);
           log.info("answered whatsapp message", { from: maskPhone(msg.from), type: msg.type });
         } catch (err) {
-          log.error("failed to handle whatsapp message", { waMessageId: msg.id, error: String(err) });
+          log.error("failed to handle whatsapp message", { eventId, error: String(err) });
         }
       }
       // Always 200 for a valid signature: anything else makes Meta retry.

@@ -15,8 +15,10 @@ export interface Store {
   saveMentions(mentions: Mention[]): Promise<void>;
   listMentions(filter?: MentionFilter): Promise<Mention[]>;
   /**
-   * Atomically claim a WhatsApp message ID. Returns false if it was already
+   * Atomically claim a WhatsApp message ID (hashed by the caller). Returns false if it was already
    * claimed. Meta retries webhooks, so this stops duplicate answers.
    */
   claimWebhookMessage(id: string): Promise<boolean>;
+  /** Atomically add one to a usage counter and return the new value. Used for daily limits. */
+  incrementUsage(key: string): Promise<number>;
 }

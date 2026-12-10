@@ -18,22 +18,8 @@ category must be one of: ${CATEGORIES.join(", ")}, or null if unclear.
 city is the city they ask about, or null if they don't say.
 The user may write in English or Dutch.`;
 
-export const answerSchema = z.object({
-  intro: z.string().describe("One short friendly sentence introducing the picks, max 20 words"),
-  picks: z.array(
-    z.object({
-      brandId: z.string().describe("Must be a brandId from the list you were given"),
-      note: z.string().describe("Why people like it, based only on the given reasons, max 12 words"),
-    }),
-  ),
-});
-
-export const ANSWER_SYSTEM = `You write short WhatsApp replies for a recommendation bot.
-You get the user's question and a list of places that community members recommended, with the reasons they gave.
-Rules:
-- Only use places from the list, identified by brandId. Never add other places.
-- Base each note only on the reasons given. Don't invent facts like prices or opening hours.
-- Keep the order of the list. Reply in the language of the question (English or Dutch).`;
+/** Longer questions are cut, so one message can't be used to send a huge prompt. */
+export const MAX_QUESTION_LENGTH = 500;
 
 const MAX_PICKS = 3;
 
@@ -64,27 +50,29 @@ export const HELP_TEXT =
   "Hi! 👋 I answer questions like \"Where can I get good coffee in Amsterdam?\" using what local WhatsApp communities recommend.";
 
 /**
- * Render the reply. Names and counts always come from our data, never from the
- * model, so the bot can't make up a place or inflate a number.
+ * Render the reply. Nothing here is written by the model at question time:
+ * names, counts and quoted reasons come from stored data, the rest is fixed
+ * text. So a question can't make the bot say something or name a new place.
  */
-export function renderAnswer(intent: QuestionIntent, picks: BrandRanking[], intro: string, notes: Map<string, string>): string {
+export function renderAnswer(intent: QuestionIntent, picks: BrandRanking[], quotes: Map<BrandRanking, string>): string {
   const what = intent.category ?? "places";
   const where = intent.city ? ` in ${titleCase(intent.city)}` : "";
-  const header = `${EMOJI[intent.category ?? "other"]} ${intro}`.trim();
   const lines = picks.map((p, i) => {
-    const note = notes.get(p.brandId);
-    return `${i + 1}. *${p.brandName}*: ${peopleLine(p)}${note ? `. "${note}"` : ""}`;
+    const quote = quotes.get(p);
+    return `${i + 1}. *${p.brandName}*: ${peopleLine(p)}${quote ? `. "${quote}"` : ""}`;
   });
-  return [header || `Top ${what}${where}:`, ...lines, "", "Based on community conversations."].join("\n");
+  return [`${EMOJI[intent.category ?? "other"]} Top ${what}${where}:`, ...lines, "", "Based on community conversations."].join("\n");
 }
 
-export function noDataText(intent: QuestionIntent): string {
+/** The city comes from the model's reading of the question, so it's only repeated if our data has it. */
+export function noDataText(intent: QuestionIntent, cityInData: boolean): string {
   const what = intent.category ?? "that";
-  const where = intent.city ? ` in ${titleCase(intent.city)}` : "";
+  const where = intent.city ? ` in ${cityInData ? titleCase(intent.city) : "that city"}` : "";
   return `I haven't seen any community recommendations for ${what}${where} yet. Try another category or city?`;
 }
 
-export async function answerQuestion(question: string, deps: { llm: LlmClient; store: Store }): Promise<BotAnswer> {
+export async function answerQuestion(rawQuestion: string, deps: { llm: LlmClient; store: Store }): Promise<BotAnswer> {
+  const question = rawQuestion.slice(0, MAX_QUESTION_LENGTH);
   const raw = await deps.llm.generateJson({
     task: "intent",
     system: INTENT_SYSTEM,
@@ -108,35 +96,20 @@ export async function answerQuestion(question: string, deps: { llm: LlmClient; s
     .slice(0, MAX_PICKS);
 
   if (picks.length === 0) {
-    return { text: noDataText(intent), intent, picks: [] };
+    return { text: noDataText(intent, mentions.length > 0), intent, picks: [] };
   }
 
-  const facts = picks.map((p) => ({
-    brandId: p.brandId,
-    name: p.brandName,
-    recommendedBy: p.positiveCount,
-    complaints: p.negativeCount,
-    reasons: p.topReasons,
-  }));
-
-  let intro = "";
-  const notes = new Map<string, string>();
-  try {
-    const written = await deps.llm.generateJson({
-      task: "answer",
-      system: ANSWER_SYSTEM,
-      prompt: `Question: ${question}\n\nPlaces (in ranking order):\n${JSON.stringify(facts, null, 2)}`,
-      input: { question, facts },
-      schema: answerSchema,
-      temperature: 0.3,
-    });
-    intro = written.intro;
-    const allowed = new Set(picks.map((p) => p.brandId));
-    // Grounding check: drop any note about a brand that isn't in our list.
-    for (const p of written.picks) if (allowed.has(p.brandId)) notes.set(p.brandId, p.note);
-  } catch {
-    // If the wording step fails, still answer, with plain wording.
+  // Quote the most recent reason that came from a recommendation, never from a complaint.
+  const quotes = new Map<BrandRanking, string>();
+  for (const p of picks) {
+    const praise = new Set(
+      mentions
+        .filter((m) => m.sentiment === "recommendation" && m.brandId === p.brandId && m.category === p.category && m.city === p.city)
+        .map((m) => m.reason),
+    );
+    const quote = p.topReasons.find((r) => praise.has(r));
+    if (quote) quotes.set(p, quote);
   }
 
-  return { text: renderAnswer(intent, picks, intro, notes), intent, picks };
+  return { text: renderAnswer(intent, picks, quotes), intent, picks };
 }

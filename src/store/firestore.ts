@@ -9,7 +9,8 @@ import type { MentionFilter, Store } from "./store.js";
  *   messages/{messageId}        one stored chat message (author hashed)
  *   mentions/{messageId:brandId} one brand mention, the unit the ranking is built from
  *   brands/{brandId}            display name, category, city: a lookup table for future dashboards
- *   webhook_events/{waMessageId} dedupe record for incoming WhatsApp messages
+ *   webhook_events/{hashedId}    dedupe record for incoming WhatsApp messages
+ *   usage/{day:scope}            question counters for the daily limits
  *
  * Rankings are computed from `mentions` at request time. With a few hundred
  * mentions that's fast and always consistent. Pre-aggregating into a
@@ -71,5 +72,15 @@ export class FirestoreStore implements Store {
       if ((err as { code?: number }).code === 6) return false; // ALREADY_EXISTS
       throw err;
     }
+  }
+
+  async incrementUsage(key: string): Promise<number> {
+    const ref = this.db.collection("usage").doc(key);
+    return this.db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const count = ((snap.get("count") as number | undefined) ?? 0) + 1;
+      tx.set(ref, { count });
+      return count;
+    });
   }
 }

@@ -25,4 +25,6 @@ export const TEST_CONFIG = {
   WHATSAPP_VERIFY_TOKEN: "verify-me",
   WHATSAPP_APP_SECRET: "app-secret",
   whatsappEnabled: true,
+  MAX_QUESTIONS_PER_SENDER_PER_DAY: 20,
+  MAX_QUESTIONS_PER_DAY: 300,
 };
