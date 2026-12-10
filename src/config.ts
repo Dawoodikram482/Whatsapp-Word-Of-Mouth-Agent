@@ -12,7 +12,7 @@ const schema = z.object({
   LLM_PROVIDER: z.enum(["gemini", "mock"]).default("mock"),
   GOOGLE_CLOUD_PROJECT: z.string().optional(),
   GOOGLE_CLOUD_LOCATION: z.string().default("global"),
-  GEMINI_MODEL: z.string().default("gemini-3.5-flash"),
+  GEMINI_MODEL: z.string().default("gemini-3.1-flash-lite"),
 
   /** "firestore" for real storage, "memory" for local runs and tests. */
   STORE: z.enum(["firestore", "memory"]).default("memory"),

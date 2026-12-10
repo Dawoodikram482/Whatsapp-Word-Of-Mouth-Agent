@@ -106,7 +106,7 @@ describe("API", () => {
 
   it("serves a health check", async () => {
     const { app } = setup();
-    const res = await request(app).get("/healthz");
+    const res = await request(app).get("/health");
     expect(res.body).toEqual({ ok: true, llm: "mock", whatsapp: false });
   });
 });

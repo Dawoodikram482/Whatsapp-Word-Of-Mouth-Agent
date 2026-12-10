@@ -35,7 +35,7 @@ Stack: Node 22 + TypeScript, Express 5, Gemini on Vertex AI via `@google/genai` 
 | POST | `/ask` `{"question": "..."}` | `x-api-key` | Same answer the bot would send, over HTTP |
 | GET | `/webhook` | Meta verify token | Meta's verification handshake |
 | POST | `/webhook` | `X-Hub-Signature-256` | Incoming WhatsApp messages; the bot replies |
-| GET | `/healthz` | none | Health check |
+| GET | `/health` | none | Health check |
 
 Categories: `coffee, restaurant, bakery, bar, groceries, fitness, shop, service, other`.
 

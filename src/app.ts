@@ -63,7 +63,7 @@ export function createApp(deps: AppDeps) {
     next();
   };
 
-  app.get("/healthz", (_req, res) => {
+  app.get("/health", (_req, res) => {
     res.json({ ok: true, llm: deps.llm.name, whatsapp: deps.config.whatsappEnabled });
   });
 
